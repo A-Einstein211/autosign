@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>自动签到机器人 - 配置面板</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 20px auto; padding: 20px; }
+        .field { margin-bottom: 15px; }
+        label { display: inline-block; width: 150px; font-weight: bold; }
+        input, textarea { width: 400px; padding: 5px; }
+        textarea { height: 150px; font-family: monospace; }
+        button { padding: 8px 20px; margin-right: 10px; cursor: pointer; }
+        #logArea { margin-top: 20px; border: 1px solid #ccc; background: #f9f9f9; padding: 10px; height: 300px; overflow: auto; font-family: monospace; white-space: pre-wrap; }
+        .status { margin-top: 10px; font-weight: bold; }
+        .error { color: red; }
+        .success { color: green; }
+    </style>
+</head>
+<body>
+    <h1>自动签到机器人 - 配置与运行</h1>
+    <div>
+        <div class="field">
+            <label>服务器地址：</label>
+            <input type="text" id="host" placeholder="play.simpfun.cn">
+        </div>
+        <div class="field">
+            <label>端口：</label>
+            <input type="number" id="port" placeholder="21874">
+        </div>
+        <div class="field">
+            <label>统一密码：</label>
+            <input type="password" id="password" placeholder="123456">
+        </div>
+        <div class="field">
+            <label>主账户名：</label>
+            <input type="text" id="mainAccount" placeholder="Albert__Enstein">
+        </div>
+        <div class="field">
+            <label>账号列表（每行一个）：</label>
+            <textarea id="accounts" placeholder="ae1&#10;ae2&#10;ae3"></textarea>
+        </div>
+        <div class="field">
+            <label>代理列表（每行一个，格式: host:port 或 socks5://host:port）：</label>
+            <textarea id="proxies" placeholder="socks5://127.0.0.1:1080&#10;http://proxy.example.com:8080"></textarea>
+        </div>
+        <div>
+            <button id="saveBtn">保存配置</button>
+            <button id="runBtn">运行脚本</button>
+            <button id="stopBtn">停止脚本</button>
+        </div>
+        <div id="status" class="status"></div>
+        <div id="progress" style="display: none; margin-top: 10px;">
+            <progress id="progressBar" value="0" max="100" style="width: 100%;"></progress>
+            <span id="progressText">0%</span>
+        </div>
+        <div id="logArea">等待操作...</div>
+    </div>
+
+    <script>
+        // 加载已有配置
+        async function loadConfig() {
+            const res = await fetch('/config');
+            const config = await res.json();
+            if (config) {
+                document.getElementById('host').value = config.SERVER_HOST || '';
+                document.getElementById('port').value = config.SERVER_PORT || '';
+                document.getElementById('password').value = config.PASSWORD || '';
+                document.getElementById('mainAccount').value = config.MAIN_ACCOUNT || '';
+                if (config.accounts) {
+                    document.getElementById('accounts').value = config.accounts.join('\n');
+                }
+                document.getElementById('mode').value = config.MODE || 'parallel';
+                if (config.proxies) {
+                    document.getElementById('proxies').value = config.proxies.join('\n');
+                }
+            }
+        }
+
+        // 保存配置
+        async function saveConfig() {
+            const host = document.getElementById('host').value.trim();
+            const port = parseInt(document.getElementById('port').value);
+            const password = document.getElementById('password').value;
+            const mainAccount = document.getElementById('mainAccount').value.trim();
+            const accounts = document.getElementById('accounts').value.split('\n').filter(s => s.trim() !== '');
+
+            if (!host || !port || !password || !mainAccount || accounts.length === 0) {
+                document.getElementById('status').innerHTML = '<span class="error">请填写所有必填字段</span>';
+                return;
+            }
+
+            const config = {
+                SERVER_HOST: host,
+                SERVER_PORT: port,
+                PASSWORD: password,
+                MAIN_ACCOUNT: mainAccount,
+                accounts: accounts,
+                MODE: document.getElementById('mode').value,
+                proxies: document.getElementById('proxies').value.split('\n').filter(s => s.trim() !== '')
+            };
+            const res = await fetch('/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(config)
+            });
+            if (res.ok) {
+                document.getElementById('status').innerHTML = '<span class="success">配置已保存</span>';
+                setTimeout(() => document.getElementById('status').innerHTML = '', 2000);
+            } else {
+                document.getElementById('status').innerHTML = '<span class="error">保存失败</span>';
+            }
+        }
+
+        // WebSocket 日志
+        let ws = null;
+        function startWebSocket() {
+            ws = new WebSocket('ws://localhost:3001');
+            ws.onmessage = (event) => {
+                const logArea = document.getElementById('logArea');
+                logArea.innerText += event.data;
+                logArea.scrollTop = logArea.scrollHeight;
+            };
+            ws.onclose = () => {
+                console.log('WebSocket 连接关闭');
+            };
+        }
+        function stopWebSocket() {
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+        }
+
+        // 运行脚本
+        async function runScript() {
+            document.getElementById('logArea').innerText = '启动脚本中...\n';
+            document.getElementById('progress').style.display = 'block';
+            document.getElementById('progressBar').value = 0;
+            document.getElementById('progressText').innerText = '0%';
+            stopWebSocket();
+            startWebSocket();
+            const res = await fetch('/run', { method: 'POST' });
+            const data = await res.json();
+            if (data.error) {
+                document.getElementById('status').innerHTML = '<span class="error">' + data.error + '</span>';
+                document.getElementById('progress').style.display = 'none';
+            } else {
+                document.getElementById('status').innerHTML = '<span class="success">脚本已启动，请等待日志输出</span>';
+            }
+        }
+
+        // 停止脚本
+        async function stopScript() {
+            const res = await fetch('/stop', { method: 'POST' });
+            const data = await res.json();
+            if (data.error) {
+                document.getElementById('status').innerHTML = '<span class="error">' + data.error + '</span>';
+            } else {
+                document.getElementById('status').innerHTML = '<span class="success">脚本已停止</span>';
+                document.getElementById('progress').style.display = 'none';
+                stopWebSocket();
+            }
+        }
+
+        loadConfig();
+        document.getElementById('saveBtn').addEventListener('click', saveConfig);
+        document.getElementById('runBtn').addEventListener('click', runScript);
+        document.getElementById('stopBtn').addEventListener('click', stopScript);
+    </script>
+</body>
+</html>
